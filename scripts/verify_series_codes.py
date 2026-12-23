@@ -8,7 +8,8 @@ verify_series_codes.py — ECOS 통계코드/항목코드가 시리즈 이름이
   INDPRO_YOY    401Y015/*AA/C = 수입물가지수 (광공업생산은 901Y033/AB00/1)
   IMPORT_PRICE_YOY 403Y005/B = 소득교역조건지수 (수입물가는 401Y015/*AA/W)
   BASE_MONEY    102Y004/ABA104 = 현금통화 (본원통화는 ABA1)
-  HOUSING_START 901Y066/I15A = 설비투자지수 (미해결)
+  HOUSING_START 901Y066/I15A = 설비투자지수 (2026-12-23 v3.7에서 ECOS 시리즈 제거 —
+                 KOSIS DT_MLTM_5386 기반 KOSIS_HOUSING_START_YOY로 이관, 여기서는 검증 대상 아님)
 fetch가 성공해도 값이 다른 지표일 수 있어 성공률 검사로는 잡히지 않는다.
 
 사용: python scripts/verify_series_codes.py   (ECOS_API_KEY 없으면 sample 키로 1건씩 조회)
@@ -41,7 +42,6 @@ EXPECT = {
     "FX_RESERVES": "외환보유액",
     "HOUSEHOLD_LOANS": "가계대출",
     "UNSOLD_HOUSING": "미분양",
-    "HOUSING_START": "착공",          # 현재 901Y066 = 설비투자지수라 실패한다(미해결 항목)
     "DELINQUENCY_HOUSEHOLD": "가계대출",
 }
 PERIOD = {"M": ("202606", "202608"), "Q": ("2026Q1", "2026Q2"), "D": ("20261001", "20261015"), "A": ("2023", "2025")}

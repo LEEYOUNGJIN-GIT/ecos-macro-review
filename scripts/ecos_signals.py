@@ -3,6 +3,12 @@ scripts/ecos_signals.py
 data/macro_latest.csv 를 읽어 12개 파생 신호와 종합 위험도를 계산하고
 data/ecos_signals.md 를 생성합니다.
 
+v3.7 (2026-12-23): SIG11 주택시장 — 착공지수(ECOS 901Y066/I15A, 실은 설비투자지수) →
+  KOSIS_HOUSING_START_YOY(국토교통부 DT_MLTM_5386 주택건설 착공실적 전국 총계 전년동월비)로 교체
+  - 기존 착공지수 지수(60~140) 기반 invert 스코어링은 폐기, YoY 기반으로 변경
+  - 제안값 임계값: score_0_10(start_yoy, -20, 20, invert=True) — -20% 이하 위험(10),
+    0% 중립(5), +20% 이상 공급 확대(0), -10% 위축 경계. 한국 실측 위기구간 데이터로 미검증.
+
 v3.6 (2026-07-22): SIG07·SIG13 구성요소 축소 — 실측 fetch 검증에서 무효 코드 확인
   - DELINQUENCY_BANK_ALL(901Y054/AB), BSI_ACTUAL_ALL(512Y013/AA:99988),
     BSI_FORECAST_ALL(512Y014/BA:99988)가 실제 ECOS_API_KEY로 StatisticSearch를
@@ -461,15 +467,21 @@ def sig_09_industrial_production(d: dict) -> dict:
 
 
 def sig_11_housing_market(d: dict) -> dict:
-    """11. 주택시장 (KB매매·전세 YoY, 착공지수, 미분양(전국), 아파트실거래가YoY(전국) 복합)"""
+    """11. 주택시장 (KB매매·전세 YoY, 착공 YoY, 미분양(전국), 아파트실거래가YoY(전국) 복합)
+
+    착공은 KOSIS_HOUSING_START_YOY(국토교통부 DT_MLTM_5386 전국 총계, 전년동월비)를 사용.
+    기존 ECOS HOUSING_START(901Y066/I15A)는 실제 응답이 설비투자지수 원지수여서 v3.7에서 제거.
+    """
     kb_buy    = g(d, "KB_HOUSE_YOY")
     kb_jeonse = g(d, "KB_JEONSE_YOY")
-    start     = g(d, "HOUSING_START")
+    start_yoy = g(d, "KOSIS_HOUSING_START_YOY")
     unsold    = g(d, "UNSOLD_HOUSING")
     apt_yoy   = g(d, "APT_PRICE_NATIONAL")
     s_buy     = score_0_10(kb_buy, -5.0, 15.0)         if kb_buy    is not None else None
     s_jeonse  = score_0_10(kb_jeonse, -5.0, 15.0)      if kb_jeonse is not None else None
-    s_start   = score_0_10(start, 60.0, 140.0, invert=True) if start is not None else None
+    # 제안값 — 확정 전 검토 권장: 착공 YoY (-20%, +20%) 선형, invert=True(착공 급감 = 위험).
+    # -20% 이하 위험(10) / -10% 위축 경계(7.5) / 0% 중립(5) / +20% 이상 확대(0).
+    s_start   = score_0_10(start_yoy, -20.0, 20.0, invert=True) if start_yoy is not None else None
     # 제안값 — 확정 전 검토 권장: 전국 미분양 실측 위기구간 앵커 미확인.
     s_unsold  = score_0_10(unsold, 20000.0, 90000.0) if unsold is not None else None
     # 제안값 — 확정 전 검토 권장: 아파트실거래가(전국)YoY가 KB매매가격YoY와 동일 스케일이라는
@@ -484,10 +496,10 @@ def sig_11_housing_market(d: dict) -> dict:
         "date": gdate(d, "KB_HOUSE_YOY"),
         "chg_prev": chg_prev, "chg_unit": "%p",
         "detail": (f"KB매매가격YoY({fmt(kb_buy)}%) / KB전세가격YoY({fmt(kb_jeonse)}%) / "
-                   f"착공지수({fmt(start)}) / 미분양(전국)({fmt(unsold, 0)}호) / "
+                   f"착공YoY(전국)({fmt(start_yoy)}%) / 미분양(전국)({fmt(unsold, 0)}호) / "
                    f"아파트실거래가YoY(전국)({fmt(apt_yoy)}%)"
                    f"{_coverage_note(vals, 5)}"),
-        "threshold": ("매매가격 YoY >10% 과열 / 착공지수 <80 공급 급감·가격 압박 / "
+        "threshold": ("매매가격 YoY >10% 과열 / 착공 YoY < -10% 공급 위축 경계·< -20% 위험 / "
                       "미분양(제안값·확정 전 검토 권장) ≥90000호 위험"),
         "score": score,
     }

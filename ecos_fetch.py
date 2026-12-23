@@ -1,6 +1,6 @@
 """
 ecos_fetch.py
-한국은행 ECOS API에서 39개 거시경제 지표를 수집하고
+한국은행 ECOS API에서 38개 거시경제 지표를 수집하고
 data/ecos_latest.csv 및 data/ecos_latest.md 를 생성합니다.
 
 KOSIS 재배포 대체 소스 (v3.2, v3.4 — GitHub Actions 환경에서 KOSIS(통계청) API가
@@ -38,6 +38,15 @@ ECOS 측 재수집 재개):
   RETAIL_SALES_YOY (402Y015/*AA) - 최신 데이터 2024-10 (7개월 지연) + item_code 오류 이력
 
 수정 이력:
+  v3.7 (2026-12-23): HOUSING_START 제거 — ECOS에 주택착공 통계 없음
+  - HOUSING_START(901Y066/I15A)의 ECOS 실제 응답은 '8.1.3. 설비투자지수 원지수'
+    (2020=100)로 주택착공지수와 무관했다. ECOS 통계표 목록 전수 확인 결과 주택착공
+    지표가 없어(착공 관련 표 901Y103은 연면적㎡·동수 기준) ECOS에서 시리즈를 제거하고,
+    국토교통부 KOSIS DT_MLTM_5386(주택건설 착공실적 월계, 단위 호) 전국 총계의 전년동월비
+    KOSIS_HOUSING_START_YOY(kosis_fetch.py)로 이관했다. SIG11 주택시장은 이 YoY 값을
+    사용하도록 ecos_signals.py 를 수정(기존 60~140 지수 임계값 폐기).
+  - SERIES 39→38개, CATEGORY_MAP 05_주택시장 갱신, SERIES_NOTES 갱신
+
   v3.6 (2026-07-22): 실측 fetch 검증으로 확인된 무효 stat_code/item_code 12종 제거
   - v3.4에서 추측·discover_ecos_codes.py의 StatisticItemList 조회로만 확인하고
     추가했던 신규지표 24종 중, 실제 ECOS_API_KEY로 StatisticSearch(실 데이터 조회)를
@@ -245,8 +254,8 @@ SERIES = [
     ("KB_HOUSE_YOY",          "901Y062",  "M", "P63A",             "%",    "KB주택매매가격 전년비", "yoy_pct"),
     # 901Y063: KB주택전세가격지수(2022.01=100), P64A=총지수 -> YoY 계산
     ("KB_JEONSE_YOY",         "901Y063",  "M", "P64A",             "%",    "KB주택전세가격 전년비", "yoy_pct"),
-    # 901Y066: 건설경기지수 (I15A=주택착공지수)
-    ("HOUSING_START",         "901Y066",  "M", "I15A",             "지수",   "주택착공지수", None),  # I16Y 오류 -> I15A
+    # HOUSING_START (901Y066/I15A) 제거 (v3.7): ECOS 응답은 '설비투자지수 원지수'였고,
+    # ECOS에는 주택착공 통계가 없다. KOSIS_HOUSING_START_YOY(DT_MLTM_5386)로 이관.
 
     # 07_수출입·무역 -> KOSIS 이관 (EXPORT_YOY, IMPORT_YOY -> kosis_fetch.py 참조)
     # ── 소비·산업 (카테고리 전체 소거, 번호 미부여)
@@ -572,7 +581,6 @@ SERIES_NOTES = {
     # ── 주택시장 ──
     "KB_HOUSE_YOY":           "KB주택매매가격 전년비. 부동산 경기·자산효과 소비 연동",
     "KB_JEONSE_YOY":          "전세가격 전년비. 주거비 부담 및 전세-매매 갭 모니터링",
-    "HOUSING_START":          "주택착공지수. 건설경기 선행. 금리 인상 후 6~12개월 후행",
     # ── 금융시장 ──
     "KOSPI":                  "KOSPI 지수(ECOS 802Y001 일별). SIG12 전용 - 레짐 성장 제외",
     "KOSDAQ":                 "[참조전용] KOSDAQ 지수(ECOS 802Y001 일별). 추세·방향성 참고",
@@ -816,7 +824,7 @@ CATEGORY_MAP = {
     # 05_수출입 -> KOSIS 이관 (EXPORT_YOY, IMPORT_YOY)
     # CSI/RETAIL_SALES_YOY 소거 (API 데이터 부재)
     "04_통화·유동성":  ["M2_YOY", "BASE_MONEY", "BANK_LOANS"],
-    "05_주택시장":    ["KB_HOUSE_YOY", "KB_JEONSE_YOY", "HOUSING_START"],
+    "05_주택시장":    ["KB_HOUSE_YOY", "KB_JEONSE_YOY"],
     "06_금융시장":    ["KOSPI", "KOSDAQ", "USD_KRW", "CD_BOK_SPREAD", "CREDIT_SPREAD"],
     # BSI_ACTUAL_ALL/MFG, BSI_FORECAST_ALL/MFG 소거 (v3.6 — 512Y013/512Y014 실측 fetch
     # 전부 INFO-200, item_code 추정이 틀렸던 것으로 확인)

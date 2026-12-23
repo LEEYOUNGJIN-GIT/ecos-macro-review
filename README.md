@@ -1,6 +1,6 @@
 # ECOS + KOSIS 한국 거시경제 자동 모니터링
 
-한국은행 ECOS API (39개) + 통계청 KOSIS API (11개) = **최대 50개 시리즈**를 매일 자동 수집·분석하고 Claude.ai 프로젝트에 동기화하는 시스템입니다.
+한국은행 ECOS API (38개) + 통계청 KOSIS API (12개) = **최대 50개 시리즈**를 매일 자동 수집·분석하고 Claude.ai 프로젝트에 동기화하는 시스템입니다.
 
 > **KOSIS 재배포 대체 (v3.2~v3.5, 2026-07-22)**: GitHub Actions 환경에서 KOSIS(통계청) API가
 > 날짜별로 간헐 차단되는 문제가 확인되어(성공/실패가 일자별로 혼재), CPI·근원CPI·광공업생산·
@@ -28,7 +28,7 @@
 
 ```
 [ECOS API]          [KOSIS API]
- 39개 시리즈          11개 지표
+ 38개 시리즈          12개 지표
  ecos_fetch.py       kosis_fetch.py
       │                   │
       └───────┬───────────┘
@@ -56,9 +56,9 @@
 
 ## 지표 목록 (최대 50개)
 
-### ECOS 39개 (한국은행 원천)
+### ECOS 38개 (한국은행 원천)
 
-**핵심 지표 + KOSIS 재배포 대체 (27개)**
+**핵심 지표 + KOSIS 재배포 대체 (26개)**
 
 | series_id | 지표명 | 단위 | 신호/레짐 사용 |
 |-----------|--------|------|-------------|
@@ -83,7 +83,6 @@
 | BANK_LOANS | 예금은행 총대출금 | 십억원 | 팩트 전용 |
 | KB_HOUSE_YOY | KB주택매매가격 전년비 | % YoY | SIG11 |
 | KB_JEONSE_YOY | KB주택전세가격 전년비 | % YoY | SIG11 |
-| HOUSING_START | 주택착공지수 | 지수 | SIG11 |
 | USD_KRW | 원/달러 환율 월평균 | 원 | 팩트 전용 |
 | CD_BOK_SPREAD | CD-기준금리 스프레드 (파생) | %p | SIG07 |
 | CREDIT_SPREAD | 회사채BBB-국채3Y 스프레드 (파생) | %p | SIG07 |
@@ -92,15 +91,14 @@
 
 > **KOSPI**: ECOS 802Y001 일별 수집. 레짐 성장 점수에서 제외, SIG12에서만 사용.
 >
-> **⚠ HOUSING_START 미해결 (2026-12-23 확인)**: `901Y066/I15A`는 ECOS 실측 응답이
-> `8.1.3. 설비투자지수 / 원지수`(2020=100)로, '주택착공지수'가 아니다. ECOS 통계표 목록
-> (StatisticTableList 867개)을 전수 확인한 결과 '주택착공지수' 지표는 ECOS에 없고,
-> ECOS의 착공 관련 표는 `901Y103 건축착공현황`(국토교통부, 연면적㎡·동수)뿐이라
-> 지수(60~140) 임계값과 맞지 않아 대체 코드를 확정하지 못했다. 주택 착공 물량은
-> KOSIS `116/DT_MLTM_5386`(주택건설 착공실적, 호)로만 제공된다 — 시리즈 교체·임계값
-> 재보정은 별도 결정 후 진행한다. 그때까지 `scripts/verify_series_codes.py`는 이 항목을
-> `[FAIL]`로 보고하고, 워크플로는 Step 5에서 실행을 failure로 표시한다(Step 1d 자체는
-> 경고 전용 `continue-on-error: true`, data/ 커밋·푸시는 계속 진행).
+> **HOUSING_START → KOSIS_HOUSING_START_YOY 교체 완료 (2026-12-23 v3.7)**:
+> ECOS `901Y066/I15A`는 실측 응답이 `8.1.3. 설비투자지수 / 원지수`(2020=100)로 주택착공이
+> 아니었다. ECOS 통계표 목록(867개)에 주택착공 지표가 없어(착공 관련 표 `901Y103 건축착공현황`은
+> 연면적㎡·동수 기준) 해당 시리즈를 ECOS에서 제거하고, 국토교통부 KOSIS `116/DT_MLTM_5386`
+> (주택건설 착공실적 월계, 단위 호) 전국 총계의 전년동월비 `KOSIS_HOUSING_START_YOY`로 이관했다.
+> SIG11 착공 구성요소는 지수(60~140) 대신 YoY % (`-20%` 위험 ~ `0%` 중립 ~ `+20%` 공급 확대)로
+> 스코어링하며, `verify_series_codes.py`의 HOUSING_START 항목은 제거되어 통계코드 대조는 전건 통과한다.
+> (워크플로 `Step 1a` 이름의 `(39개 지표)`는 표기상 남아 있으나 실제 수집 수는 `len(SERIES)=38`)
 
 **신규지표 12개 (v3.4 추가, v3.6에서 무효 12종 제거 후 잔존, 6종은 신호 편입)**
 
@@ -127,7 +125,7 @@
 > `DELINQUENCY_BANK_ALL`(901Y054/AB), `LOAN_SURVEY_1/2/3`(514Y001~003). 같은 표
 > (901Y054)의 `DELINQUENCY_HOUSEHOLD`(MO3AB)는 정상 fetch되어 그대로 유지.
 
-### KOSIS 11개 (통계청 원천)
+### KOSIS 12개 (통계청 원천)
 
 | series_id | 지표명 | 단위 | 신호/레짐 사용 | 발표지연 |
 |-----------|--------|------|-------------|---------|
@@ -142,6 +140,7 @@
 | KOSIS_INDPRO_YOY | 광공업생산지수 전년비 | % YoY | SIG09, 레짐성장(w=1.0) | 익월 말 |
 | KOSIS_RETAIL_YOY | 소매판매 전년동월비 | % YoY | SIG06, 레짐성장(w=1.0) | 익월 말 |
 | KOSIS_SERVICE_PROD_YOY | 서비스업생산지수 전년비 | % YoY | SIG06 | 익월 말 |
+| KOSIS_HOUSING_START_YOY | 주택건설 착공 전년동월비(전국 총계, 국토교통부 DT_MLTM_5386) | % YoY | SIG11 | 익월 말 |
 
 > **KOSIS_CORE_CPI_YOY**: 통계청 농산물·석유류제외 지수(DT_1M25007, C1=QB).
 > (2026-12-18 2025년 기준 개편으로 CPI 통계표ID 변경: DT_1J22003→DT_1M25003, DT_1J22007→DT_1M25007)
@@ -162,7 +161,7 @@
 | SIG07 | 신용 스트레스 | CREDIT_SPREAD, CD_BOK_SPREAD, DELINQUENCY_HOUSEHOLD (v3.5 확장, v3.6 DELINQUENCY_BANK_ALL 제거) | %p / % |
 | SIG08 | 경기 사이클 | KOSIS_CLI_COINCIDENT(대체: CLI_COINCIDENT), KOSIS_CLI_LEADING(대체: CLI_LEADING) | 지수 |
 | SIG09 | 산업생산 모멘텀 | KOSIS_INDPRO_YOY(대체: INDPRO_YOY) | % YoY |
-| SIG11 | 주택시장 | KB_HOUSE_YOY, KB_JEONSE_YOY, HOUSING_START, UNSOLD_HOUSING, APT_PRICE_NATIONAL (v3.5 확장) | % / 지수 / 호 |
+| SIG11 | 주택시장 | KB_HOUSE_YOY, KB_JEONSE_YOY, KOSIS_HOUSING_START_YOY, UNSOLD_HOUSING, APT_PRICE_NATIONAL (v3.5 확장, v3.7 착공 교체) | % / 호 |
 | SIG12 | KOSPI 레짐 | KOSPI | pt |
 | SIG13 | 경제심리 종합 (v3.5, v3.6 BSI 제거) | CCSI, ESI_CYCLE | 지수 |
 
@@ -199,8 +198,8 @@
 
 ```
 ecos-macro-review/
-├── ecos_fetch.py                  ECOS 39개 시리즈 수집 (6종은 KOSIS 재배포 대체, 12종 신규 — 6종은 신호 편입, 6종 참조전용)
-├── kosis_fetch.py                 KOSIS 11개 지표 수집 + 일자별 수집 이력 로그
+├── ecos_fetch.py                  ECOS 38개 시리즈 수집 (6종은 KOSIS 재배포 대체, 12종 신규 — 6종은 신호 편입, 6종 참조전용)
+├── kosis_fetch.py                 KOSIS 12개 지표 수집 + 일자별 수집 이력 로그
 ├── discover_ecos_codes.py         ECOS stat_code/item_code 실측 조회 헬퍼 (신규 시리즈 추가 전 검증용)
 ├── scripts/
 │   ├── merge_macro.py             ECOS+KOSIS 병합 → macro_latest.csv
@@ -208,8 +207,8 @@ ecos-macro-review/
 │   ├── ecos_signals.py            12개 신호 계산 (KOSIS 우선, ECOS 대체)
 │   └── ecos_regime.py             레짐 분류 + 커버리지 신뢰도 표시 (KOSIS 우선, ECOS 대체)
 ├── data/
-│   ├── ecos_latest.csv / .md      ECOS 39개 원천 (07_경제심리·08_대외건전성·09_가계부채·주택리스크 포함)
-│   ├── kosis_latest.csv / .md     KOSIS 11개 원천 + 최근 수집 이력 표
+│   ├── ecos_latest.csv / .md      ECOS 38개 원천 (07_경제심리·08_대외건전성·09_가계부채·주택리스크 포함)
+│   ├── kosis_latest.csv / .md     KOSIS 12개 원천 + 최근 수집 이력 표
 │   ├── kosis_status_log.csv       KOSIS 일자별 성공/실패 이력 (최근 30건)
 │   ├── macro_latest.csv           통합 최대 50개 + source 컬럼
 │   ├── ecos_signals.md            신호 대시보드

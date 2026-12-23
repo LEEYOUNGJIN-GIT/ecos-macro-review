@@ -1,6 +1,6 @@
 """
 kosis_fetch.py
-통계청 KOSIS API에서 11개 거시경제 지표를 수집하고
+통계청 KOSIS API에서 12개 거시경제 지표를 수집하고
 data/kosis_latest.csv 및 data/kosis_latest.md 를 생성합니다.
 
 KOSIS API 키 발급: https://kosis.kr/openapi/
@@ -15,6 +15,15 @@ KOSIS API 키 발급: https://kosis.kr/openapi/
   - 검증 실패 시 해당 지표는 None 처리, 파이프라인 계속 진행.
 
 수정 이력:
+  v1.7 (2026-12-23): KOSIS_HOUSING_START_YOY 신규 — ECOS HOUSING_START(901Y066/I15A) 대체
+  - orgId=116(국토교통부) / tblId=DT_MLTM_5386(주택건설 착공실적 월계) / itmId=13103766971T1(착공실적)
+  - objL1=13102766971A.0001(구분 총계) / objL2=13102766971B.0001(부문명 총계) /
+    objL3=13102766971C.0001(시도별 전국) — KOSIS OpenAPI URL 생성기 실측 결과 (2026-12-23)
+  - 단위 호, 전국 월별 총 착공 호수 → yoy_pct 로 전년동월비(%) 계산
+  - 이를 위해 KOSIS_SERIES 튜플 끝에 obj_l2/obj_l3(선택, 12·13번째) 필드와 fetch_kosis_series
+    objL2/objL3 파라미터를 추가(기존 시리즈는 None — 동작 변화 없음).
+  - 기존 ECOS 901Y066/I15A 응답은 '설비투자지수 원지수'로 주택착공이 아니어서 제거됨.
+
   v1.6 (2026-12-23): 2025년 기준 소비자물가지수 개편(2026-12-18) 반영 — CPI 통계표ID 변경
   - KOSIS 공지 "소비자물가조사 통계표 변경 내역": DT_1J22003→DT_1M25003,
     DT_1J22007→DT_1M25007 (기존 2020=100 통계표는 2026-12-18부터 제공 중단,
@@ -86,7 +95,9 @@ DATA_DIR.mkdir(exist_ok=True)
 # ---------------------------------------------------------------------------
 # KOSIS_SERIES 레지스트리
 # 형식: (series_id, org_id, tbl_id, itm_id, obj_l1, prd_se,
-#        unit, label, calc_type, release_lag)
+#        unit, label, calc_type, release_lag, c1_filter[, obj_l2, obj_l3])
+#   obj_l2 / obj_l3: 2·3번째 분류(분류 차원이 여러 개인 표에서만 지정, 선택).
+#                     예: DT_MLTM_5386 은 objL1(구분)·objL2(부문명)·objL3(시도별) 3개 차원
 #
 # calc_type:
 #   None       - 최신값 직접 사용 (이미 YoY율 또는 지수값으로 제공)
@@ -151,6 +162,16 @@ KOSIS_SERIES = [
     # DT_1KC2020: 산업별 서비스업생산지수, C1=E 전체 불변지수 ✅ v1.2
     ("KOSIS_SERVICE_PROD_YOY", "101", "DT_1KC2020", "T2",  "ALL", "M",
      "%",     "서비스업생산지수 전년비",            "yoy_pct",  "익월 말",   "E"),
+
+    # ── 06. 주택시장 ─────────────────────────────────────────────────────
+    # DT_MLTM_5386: 주택건설 착공실적(월계) - 국토교통부(116), 단위 호, 2011.01~현재
+    # 3개 분류: 구분(objL1)=총계, 부문명(objL2)=총계, 시도별(objL3)=전국 → 전국 월별 총 착공 호수
+    # 코드는 2026-12-23 KOSIS OpenAPI URL 생성기에서 직접 선택해 생성된 URL로 확인.
+    # 기존 ECOS HOUSING_START(901Y066/I15A=설비투자지수)를 대체.
+    ("KOSIS_HOUSING_START_YOY", "116", "DT_MLTM_5386", "13103766971T1",
+     "13102766971A.0001", "M",
+     "%",     "주택건설 착공 전년동월비(전국)",     "yoy_pct",  "익월 말",   None,
+     "13102766971B.0001", "13102766971C.0001"),
 ]
 
 # ---------------------------------------------------------------------------
@@ -170,6 +191,7 @@ SERIES_NOTES: dict[str, str] = {
     "KOSIS_INDPRO_YOY":       "광공업생산지수 전년비(DT_1F02011). 통계청 원천, 익월 말 발표",
     "KOSIS_RETAIL_YOY":       "소매판매 전년동월비(DT_1K41012). 내수 소비 핵심 지표",
     "KOSIS_SERVICE_PROD_YOY": "서비스업생산지수 전년비. 내수 서비스 경기 반영",
+    "KOSIS_HOUSING_START_YOY": "[SIG11 주택시장] 주택건설 착공 전년동월비(전국 총계, 국토교통부 DT_MLTM_5386). 저하 시 공급 위축",
 }
 
 # 팩트 전용(신호/레짐 미사용) 지표
@@ -193,6 +215,7 @@ CATEGORY_MAP = {
     "03_경기지수": ["KOSIS_CLI_COINCIDENT", "KOSIS_CLI_LEADING"],
     "04_생산":     ["KOSIS_INDPRO_YOY"],
     "05_소비·내수": ["KOSIS_RETAIL_YOY", "KOSIS_SERVICE_PROD_YOY"],
+    "06_주택시장":  ["KOSIS_HOUSING_START_YOY"],
 }
 
 RELEASE_LAG_MAP: dict[str, str] = {s[0]: s[9] for s in KOSIS_SERIES}
@@ -234,7 +257,8 @@ RETRY_BACKOFF  = 3.0  # 초, 시도마다 배수 증가 (3s, 6s, 12s)
 
 
 def fetch_kosis_series(
-    org_id: str, tbl_id: str, itm_id: str, obj_l1: str, prd_se: str
+    org_id: str, tbl_id: str, itm_id: str, obj_l1: str, prd_se: str,
+    obj_l2: str | None = None, obj_l3: str | None = None,
 ) -> list[dict]:
     """KOSIS statisticsParameterData.do 호출 -> 데이터 row 리스트 반환.
 
@@ -258,6 +282,10 @@ def fetch_kosis_series(
         "endPrdDe":   end,
         "format":     "json",
     }
+    if obj_l2:
+        params["objL2"] = obj_l2
+    if obj_l3:
+        params["objL3"] = obj_l3
 
     last_exc: Exception | None = None
     for attempt in range(1, RETRY_ATTEMPTS + 1):
@@ -440,6 +468,8 @@ def validate_tblids() -> None:
 
     for entry in KOSIS_SERIES:
         sid, org_id, tbl_id, itm_id, obj_l1, prd_se = entry[:6]
+        obj_l2 = entry[11] if len(entry) > 11 else None
+        obj_l3 = entry[12] if len(entry) > 12 else None
         params = {
             "method":     "getList",
             "apiKey":     API_KEY,
@@ -452,6 +482,10 @@ def validate_tblids() -> None:
             "endPrdDe":   end,
             "format":     "json",
         }
+        if obj_l2:
+            params["objL2"] = obj_l2
+        if obj_l3:
+            params["objL3"] = obj_l3
         try:
             resp = requests.get(BASE_URL, params=params, timeout=15)
             resp.encoding = "utf-8"
@@ -514,13 +548,15 @@ def collect_all() -> pd.DataFrame:
     total = len(KOSIS_SERIES)
 
     for i, entry in enumerate(KOSIS_SERIES, 1):
-        sid, org_id, tbl_id, itm_id, obj_l1, prd_se, unit, label, calc_type, release_lag, c1_filter = entry
+        sid, org_id, tbl_id, itm_id, obj_l1, prd_se, unit, label, calc_type, release_lag, c1_filter = entry[:11]
+        obj_l2 = entry[11] if len(entry) > 11 else None
+        obj_l3 = entry[12] if len(entry) > 12 else None
 
         c1_info = f" c1={c1_filter}" if c1_filter else ""
         print(f"  [{i:02d}/{total}] {sid:<32} {tbl_id}/{itm_id}{c1_info}"
               + (f" [{calc_type}]" if calc_type else ""))
 
-        rows = fetch_kosis_series(org_id, tbl_id, itm_id, obj_l1, prd_se)
+        rows = fetch_kosis_series(org_id, tbl_id, itm_id, obj_l1, prd_se, obj_l2, obj_l3)
         cur_val, obs_date, prev_val, mid_val, yoy_val = get_kosis_comparisons(
             rows, prd_se, calc_type, c1_filter
         )
