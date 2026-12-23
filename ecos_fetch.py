@@ -194,7 +194,7 @@ SERIES = [
     # 재배포 대체 소스로 복원 (v3.2). ecos_signals.py/ecos_regime.py는 KOSIS 우선, 실패 시 이 값 사용.
     ("CPI_YOY",               "901Y009",  "M", "0",                "%",    "소비자물가지수 전년비(ECOS 재배포)", "yoy_pct"),
     # 901Y010/QB: 소비자물가지수 근원지수(농산물및석유류제외) — discover_ecos_codes.py 실측
-    # 조회로 확인(v3.4). KOSIS_CORE_CPI_YOY(DT_1J22007/QB, 동일 정의)의 재배포 대체 소스.
+    # 조회로 확인(v3.4). KOSIS_CORE_CPI_YOY(DT_1M25007/QB, 동일 정의)의 재배포 대체 소스.
     # 참고: DB(식료품·에너지제외, OECD/IMF 기준)도 API 확인됐으나 KOSIS 정의와 안 맞아 미채택.
     ("CORE_CPI_YOY",          "901Y010",  "M", "QB",               "%",    "근원물가지수(농산물·석유류제외) 전년비(ECOS 재배포)", "yoy_pct"),
     # 404Y014/*AA: 생산자물가지수(기본분류) 총지수 (2020=100) — API 검증 ✅

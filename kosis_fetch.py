@@ -15,6 +15,14 @@ KOSIS API 키 발급: https://kosis.kr/openapi/
   - 검증 실패 시 해당 지표는 None 처리, 파이프라인 계속 진행.
 
 수정 이력:
+  v1.6 (2026-12-23): 2025년 기준 소비자물가지수 개편(2026-12-18) 반영 — CPI 통계표ID 변경
+  - KOSIS 공지 "소비자물가조사 통계표 변경 내역": DT_1J22003→DT_1M25003,
+    DT_1J22007→DT_1M25007 (기존 2020=100 통계표는 2026-12-18부터 제공 중단,
+    2026-12-19~ 실행부터 KOSIS 오류 [21] 해당 통계표가 존재하지 않습니다).
+  - 새 통계표의 항목/분류 코드는 KOSIS 통계표 페이지 OPENAPI URL 생성기로 확인:
+    · DT_1M25003: objL1=T10(전국), itmId=T(총지수) — 기존과 동일
+    · DT_1M25007: objL1=ALL(전체) / C1=QB(농산물및석유류제외지수), itmId=T — 기존과 동일
+
   v1.5 (2026-07-22): 일자별 수집 이력 로그 추가
   - data/kosis_status_log.csv: 실행일자·성공/전체 지표 수·상태를 누적 기록(최근 30건)
   - kosis_latest.md 상단에 최근 14일 수집 이력 표 렌더링
@@ -27,8 +35,8 @@ KOSIS API 키 발급: https://kosis.kr/openapi/
   - KOSIS 응답이 비표준 JS 표기({key:"val"})이므로 resp.json() 대신 regex fix 후 json.loads 사용
   - KOSIS_SERIES 튜플에 c1_filter(11번째) 추가: 동일 tblId 내 C1 코드로 지표 구분 시 사용
   - CPI/근원CPI/고용/경기지수 tblId·itmId·objL1 검증값으로 교체
-    · CPI: DT_1J22003 / objL1=T10 / itmId=T (지수→yoy_pct)
-    · 근원CPI: DT_1J22007 / objL1=ALL / c1_filter=QB (농산물·석유류 제외지수)
+    · CPI: DT_1M25003 / objL1=T10 / itmId=T (지수→yoy_pct)
+    · 근원CPI: DT_1M25007 / objL1=ALL / c1_filter=QB (농산물·석유류 제외지수)
     · 고용: DT_1DA7002S / objL1=00 / itmId T80/T90/T60/T30 검증
     · 경기지수 순환변동치: DT_1C8016→DT_1C8015 교체, c1_filter B03/A03 추가
   v1.4 (2026-05-27): 근원CPI c1_filter 수정 (API 실측 검증)
@@ -96,14 +104,16 @@ KOSIS_SERIES = [
     # c1_filter: 동일 tblId 내 C1 코드로 지표를 구분할 때 사용. None이면 필터 없음.
 
     # ── 01. 물가 ─────────────────────────────────────────────────────────
-    # DT_1J22003: 소비자물가지수(2020=100) - 통계청(101)
-    # objL1=T10(전국), itmId=T(총지수) → yoy_pct 계산으로 전년비 도출 ✅ v1.1 검증완료
-    ("KOSIS_CPI_YOY",        "101", "DT_1J22003", "T",   "T10", "M",
+    # DT_1M25003: 소비자물가지수(2025=100) - 통계청(101)
+    # 2026-12-18 개편으로 2020=100 표(DT_1J22003)는 제공 중단 → DT_1M25003 으로 이관
+    # objL1=T10(전국), itmId=T(총지수) → yoy_pct 계산으로 전년비 도출 (KOSIS 통계표 페이지 OPENAPI URL 생성기로 확인: itmId=T, objL1=T10)
+    ("KOSIS_CPI_YOY",        "101", "DT_1M25003", "T",   "T10", "M",
      "%",     "소비자물가 전년동월비",              "yoy_pct",  "익월 7일",  None),
 
-    # DT_1J22007: 소비자물가지수(2020=100) — C1=QB(농산물·석유류 제외지수), C1=QC(농산물·석유류 포함분)
-    # ⚠ objL1=QC → C1=QC(포함분) YoY 6.31% 오류. c1_filter=QB → YoY≈2.19% (통계청 공식 근원CPI)
-    ("KOSIS_CORE_CPI_YOY",   "101", "DT_1J22007", "T",   "ALL", "M",
+    # DT_1M25007: 농산물 및 석유류제외지수(2025=100) — C1=QA(총지수), C1=QB(농산물및석유류제외지수), C1=QC(농산물및석유류)
+    # 2026-12-18 개편으로 2020=100 표(DT_1J22007)는 제공 중단 → DT_1M25007 으로 이관
+    # objL1=ALL + c1_filter=QB(=objL1=QB 선택 시 KOSIS URL 생성기 결과) → YoY≈2.19% (통계청 공식 근원CPI)
+    ("KOSIS_CORE_CPI_YOY",   "101", "DT_1M25007", "T",   "ALL", "M",
      "%",     "근원물가 전년동월비(농산물·석유류제외)", "yoy_pct",  "익월 7일",  "QB"),
 
     # ── 02. 고용 ─────────────────────────────────────────────────────────
@@ -690,7 +700,7 @@ def save_md(df: pd.DataFrame, fetched_at: str) -> None:
         "",
         "> **출처**: 통계청(orgId=101) - KOSIS Open API",
         "> **[참조전용]**: 신호/레짐 점수 산정에 미사용, 분석 참고 전용",
-        "> **KOSIS_CORE_CPI_YOY**: 통계청 농산물·석유류제외(DT_1J22007, C1=QB)",
+        "> **KOSIS_CORE_CPI_YOY**: 통계청 농산물·석유류제외(DT_1M25007, C1=QB)",
         "> **CPI·근원CPI·광공업생산**: KOSIS 차단 시 ecos_regime.md 는 "
         "ECOS 재배포(CPI_YOY, INDPRO_YOY)로 자동 대체됨 — 이 표가 비어 있어도 레짐은 정상 산출 가능",
         "",
