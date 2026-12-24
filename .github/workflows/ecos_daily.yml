@@ -40,35 +40,37 @@ jobs:
         run: pip install -r requirements.txt
 
       # ── 1단계: 원천 데이터 수집 ──────────────────────────────────────────
-      - name: Step 1a - Fetch ECOS data (39개 지표)
+      - name: Step 1a - Fetch ECOS data (37개 지표)
         env:
           ECOS_API_KEY: ${{ secrets.ECOS_API_KEY }}
         run: python ecos_fetch.py
 
-      - name: Step 1b - Fetch KOSIS data (11개 지표)
+      # 2026-12-24: KOSIS 전량 실패(0/12) 시 kosis_fetch.py 가 기존 kosis_latest.csv·md 를
+      # 덮어쓰지 않고 보존한 채 exit 1 로 끝난다(종전에는 헤더 1줄로 덮어써 12행이 사라졌다).
+      # 유효한 ECOS 최신 데이터와 kosis_status_log 를 data/ 커밋(Step 4)까지 남기기 위해
+      # 이 Step 은 continue-on-error 로 두고, 워크플로 결론은 Step 5에서 failure 로 확정한다.
+      - name: Step 1b - Fetch KOSIS data (12개 지표)
+        id: kosis_fetch
+        continue-on-error: true
         env:
           KOSIS_API_KEY: ${{ secrets.KOSIS_API_KEY }}
         run: python kosis_fetch.py
 
-      - name: Step 1b-check - KOSIS 수집 성공률 확인 (경고 전용, 파이프라인 중단 없음)
-        run: |
-          python - << 'PYEOF'
-          import pandas as pd
-          df = pd.read_csv("data/kosis_latest.csv")
-          ok = int(df["value"].notna().sum())
-          total = len(df)
-          print(f"KOSIS 수집: {ok}/{total} 지표 성공")
-          if ok < 8:
-              print(f"::warning::KOSIS 수집 {ok}/{total} — 최소 8개 미달 (kosis.kr 연결 이슈 가능). "
-                    "ECOS 데이터만으로 파이프라인 계속 진행.")
-          else:
-              print("[OK] KOSIS 수집 기준 통과")
-          PYEOF
+      # 보존 가드(drop_failed) 이전 원본 집계 기준으로 확인한다.
+      # kosis_latest.csv 가 비어 0/0 이 되거나 0/12 전량 실패면 실패(1), 부분 실패는 경고.
+      - name: Step 1b-check - KOSIS 수집 성공률 확인 (원본 결과 기준)
+        id: kosis_check
+        continue-on-error: true
+        run: python scripts/check_kosis_status.py
 
       - name: Step 1c - Merge ECOS + KOSIS → macro_latest.csv
         run: python scripts/merge_macro.py
 
+      # KOSIS 원본 0건(0/0 포함)·KOSIS 행 유실·ECOS 붕괴 등은 실패(1).
+      # data/ 푸시는 막지 않도록 continue-on-error 로 두고 Step 5에서 워크플로 실패 처리.
       - name: Step 1c-check - macro 통합 검증
+        id: validate
+        continue-on-error: true
         run: python scripts/validate_macro.py
 
       # 2026-12-23: 종전에는 continue-on-error: true 여서 불일치(exit 1)가 로그의 ##[error]로만
@@ -130,12 +132,17 @@ jobs:
           echo "::error::5회 재시도 후 push 실패"
           exit 1
 
-      # Step 1d(통계코드 대조)가 불일치(exit 1)로 끝났다면 data/ 푸시까지 끝낸 뒤
+      # Step 1b·1b-check·1c-check·1d 중 하나라도 실패면 data/ 푸시까지 끝낸 뒤
       # 워크플로 실행 자체를 실패로 표시한다(로그·알림에 드러나도록).
-      # 2026-12-23 기준 남은 불일치 1건: HOUSING_START 901Y066/I15A(설비투자지수).
-      # ECOS 통계표 목록에 '주택착공지수' 지표가 없어 대체 코드를 확정하지 못함 — 별도 조사 필요.
-      - name: Step 5 - 통계코드 대조 결과 반영 (불일치 시 워크플로 실패)
-        if: steps.verify_codes.outcome == 'failure'
+      # 2026-12-24: KOSIS 0/12 전량 실패(기존 파일 보존)도 여기서 failure 로 드러난다.
+      - name: Step 5 - 검증 실패 결과 반영 (불일치·전량 실패 시 워크플로 실패)
+        if: steps.kosis_fetch.outcome == 'failure' || steps.kosis_check.outcome == 'failure' || steps.validate.outcome == 'failure' || steps.verify_codes.outcome == 'failure'
         run: |
-          echo "::error::verify_series_codes.py 불일치(exit 1) — Step 1d 로그의 [FAIL] 시리즈를 확인하세요. data/ 푸시는 완료됨."
+          echo "::error::검증 실패 — kosis_fetch=${{ steps.kosis_fetch.outcome }}, kosis_check=${{ steps.kosis_check.outcome }}, validate=${{ steps.validate.outcome }}, verify_codes=${{ steps.verify_codes.outcome }}. data/ 푸시는 완료됨. 각 Step 로그를 확인하세요."
           exit 1
+
+
+
+
+
+
