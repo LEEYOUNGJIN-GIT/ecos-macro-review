@@ -15,6 +15,16 @@ KOSIS API 키 발급: https://kosis.kr/openapi/
   - 검증 실패 시 해당 지표는 None 처리, 파이프라인 계속 진행.
 
 수정 이력:
+  v1.8 (2026-12-24): 전량·부분 실패 보존 가드
+  - 2026-12-24 10:23 실행(run 51481900368)에서 kosis.kr 타임아웃 20s×3 으로 12/12 전량 실패한 뒤
+    drop_failed 가 kosis_latest.csv 를 헤더 1줄로 덮어써 12개 행이 통째로 사라지고,
+    merge_macro.py 가 macro_latest.csv 의 KOSIS 12행까지 삭제한 사고가 있었다.
+  - 성공 0건이면 기존 kosis_latest.csv·kosis_latest.md 를 덮어쓰지 않고 보존한 채 exit 1.
+  - 부분 실패면 실패한 시리즈 행만 직전 kosis_latest.csv 값으로 보존(직전 행이 없으면
+    결측 행 유지)하고 note 에 표시 + ::warning:: 을 남긴다.
+  - 보존 가드 이전 원본 성공/전체 건수를 data/kosis_collection_result.json 에 기록한다
+    (Step 1b-check·validate_macro.py 가 drop_failed 이후의 0/0 이 아닌 원본 기준으로 집계).
+
   v1.7 (2026-12-23): KOSIS_HOUSING_START_YOY 신규 — ECOS HOUSING_START(901Y066/I15A) 대체
   - orgId=116(국토교통부) / tblId=DT_MLTM_5386(주택건설 착공실적 월계) / itmId=13103766971T1(착공실적)
   - objL1=13102766971A.0001(구분 총계) / objL2=13102766971B.0001(부문명 총계) /
@@ -607,11 +617,106 @@ def collect_all() -> pd.DataFrame:
 
 
 def drop_failed(df: pd.DataFrame) -> pd.DataFrame:
-    """수집 실패(value=None/NaN) 지표는 CSV·MD에서 제외."""
+    """수집 실패(value=None/NaN) 지표는 CSV·MD에서 제외.
+
+    (v1.8부터 main() 에서는 호출하지 않음 — 전량 실패 덮어쓰기 방지·부분 실패 보존을 위해
+    preserve_failed_series() 를 사용한다. 하위 호환용으로 남겨 둔 함수.)
+    """
     failed = df.loc[df["value"].isna(), "series_id"].tolist()
     if failed:
         print(f"  [DROP] 수집 실패 지표 제외 ({len(failed)}개): {', '.join(failed)}")
     return df.dropna(subset=["value"]).reset_index(drop=True)
+
+
+# ---------------------------------------------------------------------------
+# 전량·부분 실패 보존 가드 (v1.8, 2026-12-24)
+# ---------------------------------------------------------------------------
+COLLECTION_RESULT_JSON = DATA_DIR / "kosis_collection_result.json"
+_CARRY_MARKER_RE = re.compile(r"\s*\[⚠ \d{4}-\d{2}-\d{2} 수집 실패[^\]]*\]\s*$")
+
+
+def _strip_carry_marker(note: object) -> str:
+    """직전 행 note 끝에 붙은 보존 표시를 제거(연속 실패 시 표시가 누적되지 않게)."""
+    if note is None or (isinstance(note, float) and pd.isna(note)):
+        return ""
+    return _CARRY_MARKER_RE.sub("", str(note)).strip()
+
+
+def _load_previous_latest() -> pd.DataFrame | None:
+    """보존용 직전 data/kosis_latest.csv 로드 (없거나 비면 None)."""
+    path = DATA_DIR / "kosis_latest.csv"
+    if not path.exists():
+        return None
+    try:
+        prev = pd.read_csv(path, encoding="utf-8-sig")
+    except Exception as exc:
+        print(f"  [WARN] 직전 {path.name} 읽기 실패 — 실패 지표 보존 불가: {exc}")
+        return None
+    if prev.empty or "series_id" not in prev.columns:
+        return None
+    return prev
+
+
+def preserve_failed_series(
+    df_all: pd.DataFrame, today_kst: str, prev_df: pd.DataFrame | None = None,
+) -> tuple[pd.DataFrame, list[str], list[str]]:
+    """부분 실패 시 실패(NaN) 시리즈 행을 직전 값으로 보존한다.
+
+    - 직전 kosis_latest.csv 에 같은 series_id 행이 있으면 그 행을 그대로 보존하고
+      note 끝에 "[⚠ YYYY-MM-DD 수집 실패·직전값 유지]" 표시를 붙인다.
+    - 직전 행이 없으면 값이 결측인 행을 그대로 남기고
+      note 에 "[⚠ YYYY-MM-DD 수집 실패·결측]" 표시를 붙인다(행 자체가 사라지지 않게).
+
+    반환: (보존 후 DataFrame, 직전값으로 보존한 series_id 목록, 직전값 없이 결측으로 남긴 목록)
+    """
+    if prev_df is None:
+        prev_df = _load_previous_latest()
+    prev_lookup: dict[str, dict] = {}
+    if prev_df is not None and not prev_df.empty:
+        prev_lookup = prev_df.set_index("series_id").to_dict("index")
+
+    carried: list[str] = []
+    missing: list[str] = []
+    cols = list(df_all.columns)
+    failed_idx = df_all.index[df_all["value"].isna()].tolist()
+
+    for idx in failed_idx:
+        sid = str(df_all.at[idx, "series_id"])
+        prev_row = prev_lookup.get(sid)
+        if prev_row is not None:
+            for col in cols:
+                if col in prev_row:
+                    df_all.at[idx, col] = prev_row[col]
+            base_note = _strip_carry_marker(prev_row.get("note", ""))
+            df_all.at[idx, "note"] = f"{base_note} [⚠ {today_kst} 수집 실패·직전값 유지]".strip()
+            carried.append(sid)
+        else:
+            base_note = _strip_carry_marker(df_all.at[idx, "note"])
+            df_all.at[idx, "note"] = f"{base_note} [⚠ {today_kst} 수집 실패·결측]".strip()
+            missing.append(sid)
+
+    return df_all.reset_index(drop=True), carried, missing
+
+
+def write_collection_result(
+    *, success_count: int, total_count: int, failed: list[str],
+    carried: list[str], missing: list[str], fetched_at: str, status: str,
+) -> None:
+    """보존 가드 이전 원본 집계를 JSON 으로 남긴다 (Step 1b-check·validate_macro.py 용)."""
+    payload = {
+        "date": datetime.now(_KST).strftime("%Y-%m-%d"),
+        "fetched_at": fetched_at,
+        "success": success_count,
+        "total": total_count,
+        "failed": failed,
+        "carried_forward": carried,
+        "missing": missing,
+        "status": status,
+    }
+    COLLECTION_RESULT_JSON.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    print(f"  Saved: {COLLECTION_RESULT_JSON}  (원본 집계 {success_count}/{total_count})")
 
 
 # ---------------------------------------------------------------------------
@@ -838,15 +943,42 @@ def main() -> None:
     df_all = collect_all()
     total_count   = len(df_all)
     success_count = int(df_all["value"].notna().sum())
+    failed_ids    = df_all.loc[df_all["value"].isna(), "series_id"].tolist()
     log_status(success_count, total_count)
 
-    df = drop_failed(df_all)
-
+    today_kst  = datetime.now(_KST).strftime("%Y-%m-%d")
     fetched_at = datetime.now(_KST).strftime("%Y-%m-%d %H:%M:%S")
+
+    # ── 전량 실패: 기존 산출물을 절대 덮어쓰지 않고 보존한 채 실패로 종료 ──────
+    if success_count == 0:
+        write_collection_result(
+            success_count=0, total_count=total_count, failed=failed_ids,
+            carried=[], missing=[], fetched_at=fetched_at, status="total_failure",
+        )
+        print(f"  [ERROR] KOSIS {success_count}/{total_count} 전량 실패 — "
+              "기존 kosis_latest.csv / kosis_latest.md 를 덮어쓰지 않고 보존합니다.")
+        print(f"::error::KOSIS 수집 0/{total_count} 전량 실패 — 기존 kosis_latest.csv·md 보존"
+              "(덮어쓰기 방지 가드). kosis.kr 연결 상태를 확인하세요.")
+        sys.exit(1)
+
+    # ── 부분 실패: 실패 시리즈 행만 직전 값(또는 결측 경고 메타)으로 보존 ──────
+    status = "ok" if success_count == total_count else "partial"
+    df, carried, missing = preserve_failed_series(df_all, today_kst)
+    write_collection_result(
+        success_count=success_count, total_count=total_count, failed=failed_ids,
+        carried=carried, missing=missing, fetched_at=fetched_at, status=status,
+    )
+    if failed_ids:
+        print(f"  [WARN] KOSIS 부분 실패 {len(failed_ids)}/{total_count} — "
+              f"직전값 보존 {len(carried)}개, 결측 유지 {len(missing)}개")
+        print(f"::warning::KOSIS 부분 실패 {len(failed_ids)}/{total_count} — "
+              f"직전값 보존 {len(carried)}개, 결측 유지 {len(missing)}개: {', '.join(failed_ids)}")
+
     save_csv(df)
     save_md(df, fetched_at)
 
-    print(f"\n완료: {success_count}/{total_count} 지표 수집 성공")
+    print(f"\n완료: {success_count}/{total_count} 지표 수집 성공"
+          + (f" (직전값 보존 {len(carried)}개)" if carried else ""))
     print("=" * 60)
 
 

@@ -12,6 +12,12 @@ v1.1 (2026-05-27): CPI·근원CPI 교차검증, 수입물가 극단값 경고
   - _flag_extreme_import(): IMPORT_PRICE_YOY ≥25% 경고
 
 v1.0 (2026-05-27): ECOS+KOSIS 통합 플랜 v1 구현
+
+v1.2 (2026-12-24): KOSIS 입력 유실 방어 가드
+  - 2026-12-24 10:23 실행에서 kosis_latest.csv 가 헤더 1줄(0행)로 덮어써지자
+    merge 가 macro_latest.csv 의 KOSIS 12행을 조용히 삭제했다.
+  - KOSIS 입력이 0행이거나 일부 series_id 가 빠지면 기존 macro_latest.csv 의 KOSIS 행을
+    보존(전체 또는 빠진 시리즈만)하고 ::warning:: 을 남긴다.
 """
 
 import sys
@@ -88,6 +94,54 @@ def _flag_extreme_import(df: pd.DataFrame) -> None:
 
 
 # ---------------------------------------------------------------------------
+# KOSIS 입력 유실 방어 가드 (v1.2, 2026-12-24)
+# ---------------------------------------------------------------------------
+def _load_previous_macro_kosis() -> pd.DataFrame | None:
+    """기존 macro_latest.csv 의 KOSIS 행 반환 (source 컬럼 제거, 없으면 None)."""
+    if not OUTPUT_CSV.exists():
+        return None
+    try:
+        prev = pd.read_csv(OUTPUT_CSV, encoding="utf-8-sig")
+    except Exception as exc:
+        print(f"  [WARN] 기존 {OUTPUT_CSV.name} 읽기 실패 — KOSIS 행 보존 방어 생략: {exc}")
+        return None
+    if "source" not in prev.columns:
+        return None
+    prev_kosis = prev.loc[prev["source"] == "kosis"].drop(columns=["source"])
+    return prev_kosis if not prev_kosis.empty else None
+
+
+def _guard_kosis_input(kosis_df: pd.DataFrame) -> pd.DataFrame:
+    """KOSIS 입력이 비었거나 행이 급감하면 기존 macro_latest.csv 의 KOSIS 행을 보존한다."""
+    prev_kosis = _load_previous_macro_kosis()
+    if prev_kosis is None:
+        if kosis_df.empty:
+            print("::warning::kosis_latest.csv 가 비어 있고 기존 macro_latest.csv 에 보존할 "
+                  "KOSIS 행도 없음 — ECOS만으로 병합 진행")
+        return kosis_df
+
+    if kosis_df.empty:
+        print(f"  [WARN] kosis_latest.csv 0행 — 기존 macro_latest.csv 의 "
+              f"KOSIS {len(prev_kosis)}행을 보존합니다(삭제 방지).")
+        print(f"::warning::KOSIS 입력 0행 — 기존 macro_latest.csv 의 KOSIS {len(prev_kosis)}행 보존")
+        return prev_kosis.reindex(columns=kosis_df.columns)
+
+    new_ids = set(kosis_df.loc[kosis_df["value"].notna(), "series_id"])
+    missing = prev_kosis.loc[~prev_kosis["series_id"].isin(new_ids)]
+    if not missing.empty:
+        missing_ids = missing["series_id"].tolist()
+        print(f"  [WARN] KOSIS 입력에서 누락된 시리즈 {len(missing_ids)}개 — "
+              f"기존 macro_latest.csv 값으로 보존: {', '.join(missing_ids)}")
+        print(f"::warning::KOSIS 입력 누락 {len(missing_ids)}개 — "
+              f"기존 macro_latest.csv 행 보존: {', '.join(missing_ids)}")
+        kosis_df = pd.concat(
+            [kosis_df, missing.reindex(columns=kosis_df.columns)], ignore_index=True
+        )
+
+    return kosis_df
+
+
+# ---------------------------------------------------------------------------
 # 병합 실행
 # ---------------------------------------------------------------------------
 def merge() -> pd.DataFrame:
@@ -99,6 +153,9 @@ def merge() -> pd.DataFrame:
     ecos_df  = pd.read_csv(ECOS_CSV,  encoding="utf-8-sig")
     kosis_df = pd.read_csv(KOSIS_CSV, encoding="utf-8-sig")
 
+    # KOSIS 입력이 비었거나 행이 급감하면 기존 macro_latest.csv 의 KOSIS 행을 보존
+    kosis_df = _guard_kosis_input(kosis_df)
+
     ecos_df["source"]  = "ecos"
     kosis_df["source"] = "kosis"
 
@@ -109,7 +166,10 @@ def merge() -> pd.DataFrame:
         print(f"  [INFO] KOSIS 우선 처리된 series_id: {sorted(overlap)}")
         ecos_df = ecos_df[~ecos_df["series_id"].isin(kosis_ids)]
 
-    combined = pd.concat([ecos_df, kosis_df], ignore_index=True)
+    if kosis_df.empty:
+        combined = ecos_df.copy()
+    else:
+        combined = pd.concat([ecos_df, kosis_df], ignore_index=True)
 
     # 수집 실패(N/A) 행 제거
     before = len(combined)
