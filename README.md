@@ -98,7 +98,8 @@
 > (주택건설 착공실적 월계, 단위 호) 전국 총계의 전년동월비 `KOSIS_HOUSING_START_YOY`로 이관했다.
 > SIG11 착공 구성요소는 지수(60~140) 대신 YoY % (`-20%` 위험 ~ `0%` 중립 ~ `+20%` 공급 확대)로
 > 스코어링하며, `verify_series_codes.py`의 HOUSING_START 항목은 제거되어 통계코드 대조는 전건 통과한다.
-> (워크플로 `Step 1a` 이름의 `(39개 지표)`는 표기상 남아 있으나 실제 수집 수는 `len(SERIES)=38`)
+> (워크플로 `Step 1a` 이름은 2026-12-24 `(37개 지표)`로 정정 — 레지스트리 `len(SERIES)=38` 중
+> `NEWS_SENTIMENT`(521Y001/A001)는 ECOS 응답 INFO-200 으로 매 실행 제외되어 실제 저장은 37개)
 
 **신규지표 12개 (v3.4 추가, v3.6에서 무효 12종 제거 후 잔존, 6종은 신호 편입)**
 
@@ -235,6 +236,17 @@ Step 4:  git commit & push data/
 ```
 
 이후 `sync_claude_project.yml`이 완료 이벤트를 받아 5개 파일을 Claude.ai 프로젝트에 동기화합니다.
+
+> **KOSIS 덮어쓰기 방지 가드 (2026-12-24)**: 2026-12-24 10:23 실행에서 kosis.kr 타임아웃으로
+> 12/12 전량 실패한 뒤 `kosis_latest.csv` 가 헤더 1줄로 덮어써져 12행이 사라지고
+> `macro_latest.csv` 의 KOSIS 12행까지 삭제됐다(run 51481900368). 이제
+> - `kosis_fetch.py`: 원본 성공 0건이면 기존 `kosis_latest.csv`·`kosis_latest.md` 를 보존한 채 exit 1,
+>   부분 실패면 실패한 시리즈 행만 직전 값(직전 행이 없으면 결측 행)으로 보존 + `::warning::`.
+> - 보존 전 원본 집계를 `data/kosis_collection_result.json` 에 기록하고,
+>   `scripts/check_kosis_status.py`(Step 1b-check)와 `validate_macro.py` 가 그 기준으로
+>   0/0·0/N 전량 실패를 오류로 처리한다.
+> - `merge_macro.py`: KOSIS 입력이 0행이거나 시리즈가 빠지면 기존 `macro_latest.csv` 의 KOSIS 행을 보존.
+> - 워크플로는 Step 1b·1b-check·1c-check·1d 실패를 Step 5에서 `failure` 로 확정한다(data/ 푸시는 유지).
 
 ---
 
