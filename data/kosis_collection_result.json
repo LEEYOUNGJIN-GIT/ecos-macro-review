@@ -1,10 +1,23 @@
 {
-  "date": "2026-12-25",
-  "fetched_at": "2026-12-25 10:20:35",
-  "success": 12,
+  "date": "2026-12-26",
+  "fetched_at": "2026-12-26 05:46:49",
+  "success": 0,
   "total": 12,
-  "failed": [],
+  "failed": [
+    "KOSIS_CPI_YOY",
+    "KOSIS_CORE_CPI_YOY",
+    "KOSIS_UNEMP_RATE",
+    "KOSIS_EMP_RATE",
+    "KOSIS_LABOR_PART",
+    "KOSIS_EMP_CHANGE",
+    "KOSIS_CLI_COINCIDENT",
+    "KOSIS_CLI_LEADING",
+    "KOSIS_INDPRO_YOY",
+    "KOSIS_RETAIL_YOY",
+    "KOSIS_SERVICE_PROD_YOY",
+    "KOSIS_HOUSING_START_YOY"
+  ],
   "carried_forward": [],
   "missing": [],
-  "status": "ok"
+  "status": "total_failure"
 }
